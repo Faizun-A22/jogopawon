@@ -3073,6 +3073,33 @@ func (a *App) persistRestoredProductsDBAndWS(restored []Product) {
 	}
 }
 
+// restoreOrderVoucherLocked memulihkan voucher hadiah yang dipakai pada pesanan yang dibatalkan.
+// Harus dipanggil saat a.store.mutex.Lock() sedang dipegang.
+func (a *App) restoreOrderVoucherLocked(o Order) bool {
+	if o.PromoCode == "" {
+		return false
+	}
+	restored := false
+	for rdmIdx, claim := range a.store.rewardRedemptions {
+		if strings.EqualFold(claim.ClaimNumber, o.PromoCode) || strings.EqualFold(claim.ID, o.PromoCode) || claim.UsedInOrderID == o.ID {
+			if !claim.IsUsed && claim.UsedInOrderID == "" {
+				break
+			}
+			a.store.rewardRedemptions[rdmIdx].IsUsed = false
+			a.store.rewardRedemptions[rdmIdx].UsedInOrderID = ""
+			a.store.rewardRedemptions[rdmIdx].Status = "approved"
+			a.store.rewardRedemptions[rdmIdx].UpdatedAt = time.Now()
+			if a.store.db != nil {
+				_, _ = a.store.db.Exec(`UPDATE reward_redemptions SET is_used = false, used_in_order_id = '', status = 'approved', updated_at = NOW() WHERE id = $1`, claim.ID)
+			}
+			log.Printf("[Voucher Dipulihkan] Voucher %s dikembalikan aktif karena pesanan %s dibatalkan\n", claim.ClaimNumber, o.OrderNumber)
+			restored = true
+			break
+		}
+	}
+	return restored
+}
+
 func (a *App) handleOrderDetail(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimPrefix(r.URL.Path, "/api/orders/")
 	if id == "" {
@@ -3165,6 +3192,7 @@ func (a *App) handleOrderDetail(w http.ResponseWriter, r *http.Request) {
 		a.store.mutex.Lock()
 		var updatedOrder *Order
 		var restoredProducts []Product
+		var voucherRestored bool
 		var errorMsg string
 		for i, o := range a.store.orders {
 			if strings.EqualFold(o.ID, orderID) || strings.EqualFold(o.OrderNumber, orderID) {
@@ -3193,6 +3221,7 @@ func (a *App) handleOrderDetail(w http.ResponseWriter, r *http.Request) {
 				a.store.orders[i].Status = "cancelled"
 				a.store.orders[i].UpdatedAt = time.Now()
 				restoredProducts = a.restoreOrderStockLocked(a.store.orders[i])
+				voucherRestored = a.restoreOrderVoucherLocked(a.store.orders[i])
 				updatedOrder = &a.store.orders[i]
 				break
 			}
@@ -3226,6 +3255,9 @@ func (a *App) handleOrderDetail(w http.ResponseWriter, r *http.Request) {
 		if len(restoredProducts) > 0 {
 			a.store.saveProductsToDisk()
 			a.persistRestoredProductsDBAndWS(restoredProducts)
+		}
+		if voucherRestored {
+			a.store.saveRedemptionsToDisk()
 		}
 
 		log.Printf("[Pesanan Dibatalkan Pelanggan] %s", updatedOrder.OrderNumber)
@@ -3499,26 +3531,16 @@ func (a *App) handleOrderStatus(w http.ResponseWriter, r *http.Request) {
 				}
 
 				// Pulihkan voucher hadiah jika pesanan ini menggunakan voucher
-				if o.PromoCode != "" {
-					for rdmIdx, claim := range a.store.rewardRedemptions {
-						if strings.EqualFold(claim.ClaimNumber, o.PromoCode) || strings.EqualFold(claim.ID, o.PromoCode) || claim.UsedInOrderID == o.ID {
-							a.store.rewardRedemptions[rdmIdx].IsUsed = false
-							a.store.rewardRedemptions[rdmIdx].UsedInOrderID = ""
-							a.store.rewardRedemptions[rdmIdx].Status = "approved"
-							a.store.rewardRedemptions[rdmIdx].UpdatedAt = time.Now()
-							if a.store.db != nil {
-								_, _ = a.store.db.Exec(`UPDATE reward_redemptions SET is_used = false, used_in_order_id = '', status = 'approved', updated_at = NOW() WHERE id = $1`, claim.ID)
-							}
-							log.Printf("[Voucher Dipulihkan] Voucher %s dikembalikan aktif karena pesanan %s dibatalkan\n", claim.ClaimNumber, o.OrderNumber)
-							break
-						}
-					}
+				if a.restoreOrderVoucherLocked(o) {
 					a.store.saveRedemptionsToDiskLocked()
 				}
 			}
 
 			if !isOrderCancelledStatus(oldStatus) && isOrderCancelledStatus(a.store.orders[i].Status) {
 				restoredProducts = a.restoreOrderStockLocked(a.store.orders[i])
+				if a.restoreOrderVoucherLocked(o) {
+					a.store.saveRedemptionsToDiskLocked()
+				}
 			}
 
 			updatedOrder = &a.store.orders[i]
