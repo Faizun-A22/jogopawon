@@ -825,6 +825,12 @@ func (s *Store) saveProductsToDisk() {
 	saveJSONAtomic(filepath.Join("data", "products.json"), copyList)
 }
 
+func (s *Store) saveProductsToDiskLocked() {
+	copyList := make([]Product, len(s.products))
+	copy(copyList, s.products)
+	saveJSONAtomic(filepath.Join("data", "products.json"), copyList)
+}
+
 func normalizeImageURL(rawURL string) string {
 	if rawURL == "" {
 		return ""
@@ -3023,6 +3029,50 @@ func (a *App) handleOrders(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func isOrderCancelledStatus(status string) bool {
+	s := strings.ToLower(strings.TrimSpace(status))
+	return s == "cancelled" || s == "dibatalkan"
+}
+
+// restoreOrderStockLocked mengembalikan stok & sold_count produk untuk pesanan yang dibatalkan/dihapus.
+// Harus dipanggil saat a.store.mutex.Lock() sedang dipegang.
+func (a *App) restoreOrderStockLocked(order Order) []Product {
+	var restored []Product
+	for _, item := range order.Items {
+		for idx, prod := range a.store.products {
+			if prod.ID == item.ProductID {
+				restoration := calculateStockDeduction(prod, item)
+				a.store.products[idx].Stock = math.Round((a.store.products[idx].Stock+restoration)*100) / 100
+				a.store.products[idx].SoldCount -= item.Quantity
+				if a.store.products[idx].SoldCount < 0 {
+					a.store.products[idx].SoldCount = 0
+				}
+				restored = append(restored, a.store.products[idx])
+				break
+			}
+		}
+	}
+	return restored
+}
+
+func (a *App) persistRestoredProductsDBAndWS(restored []Product) {
+	if len(restored) == 0 {
+		return
+	}
+	for _, prod := range restored {
+		if a.store.db != nil {
+			_, _ = a.store.db.Exec(
+				`UPDATE products SET stock = $1, sold_count = $2, updated_at = NOW() WHERE id = $3`,
+				prod.Stock, prod.SoldCount, prod.ID,
+			)
+		}
+		a.hub.broadcast <- WSMessage{
+			Event:   "PRODUCT_UPDATED",
+			Payload: prod,
+		}
+	}
+}
+
 func (a *App) handleOrderDetail(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimPrefix(r.URL.Path, "/api/orders/")
 	if id == "" {
@@ -3114,6 +3164,7 @@ func (a *App) handleOrderDetail(w http.ResponseWriter, r *http.Request) {
 
 		a.store.mutex.Lock()
 		var updatedOrder *Order
+		var restoredProducts []Product
 		var errorMsg string
 		for i, o := range a.store.orders {
 			if strings.EqualFold(o.ID, orderID) || strings.EqualFold(o.OrderNumber, orderID) {
@@ -3141,6 +3192,7 @@ func (a *App) handleOrderDetail(w http.ResponseWriter, r *http.Request) {
 
 				a.store.orders[i].Status = "cancelled"
 				a.store.orders[i].UpdatedAt = time.Now()
+				restoredProducts = a.restoreOrderStockLocked(a.store.orders[i])
 				updatedOrder = &a.store.orders[i]
 				break
 			}
@@ -3171,6 +3223,10 @@ func (a *App) handleOrderDetail(w http.ResponseWriter, r *http.Request) {
 		}
 
 		a.store.saveOrdersToDisk()
+		if len(restoredProducts) > 0 {
+			a.store.saveProductsToDisk()
+			a.persistRestoredProductsDBAndWS(restoredProducts)
+		}
 
 		log.Printf("[Pesanan Dibatalkan Pelanggan] %s", updatedOrder.OrderNumber)
 		a.hub.broadcast <- WSMessage{
@@ -3213,12 +3269,21 @@ func (a *App) handleOrderDetail(w http.ResponseWriter, r *http.Request) {
 		deletedOrder := a.store.orders[targetIndex]
 		a.store.orders = append(a.store.orders[:targetIndex], a.store.orders[targetIndex+1:]...)
 
+		var restoredProducts []Product
+		if !isOrderCancelledStatus(deletedOrder.Status) {
+			restoredProducts = a.restoreOrderStockLocked(deletedOrder)
+			if len(restoredProducts) > 0 {
+				a.store.saveProductsToDiskLocked()
+			}
+		}
+
 		if a.store.db != nil {
 			_, _ = a.store.db.Exec("DELETE FROM order_items WHERE order_id = $1", deletedOrder.ID)
 			_, _ = a.store.db.Exec("DELETE FROM orders WHERE id = $1 OR order_number = $1", deletedOrder.ID)
 		}
 
 		a.store.saveOrdersToDiskLocked()
+		a.persistRestoredProductsDBAndWS(restoredProducts)
 
 		a.hub.broadcast <- WSMessage{
 			Event:   "ORDER_DELETED",
@@ -3290,6 +3355,7 @@ func (a *App) handleOrderStatus(w http.ResponseWriter, r *http.Request) {
 
 	a.store.mutex.Lock()
 	var updatedOrder *Order
+	var restoredProducts []Product
 	var pointsToAward int
 	var customerPhoneToAward string
 	var customerNameToAward string
@@ -3299,6 +3365,7 @@ func (a *App) handleOrderStatus(w http.ResponseWriter, r *http.Request) {
 
 	for i, o := range a.store.orders {
 		if strings.EqualFold(o.ID, id) || strings.EqualFold(o.OrderNumber, id) {
+			oldStatus := o.Status
 			oldPaymentStatus := o.PaymentStatus
 
 			if body.Status != "" {
@@ -3450,6 +3517,10 @@ func (a *App) handleOrderStatus(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 
+			if !isOrderCancelledStatus(oldStatus) && isOrderCancelledStatus(a.store.orders[i].Status) {
+				restoredProducts = a.restoreOrderStockLocked(a.store.orders[i])
+			}
+
 			updatedOrder = &a.store.orders[i]
 			break
 		}
@@ -3459,6 +3530,11 @@ func (a *App) handleOrderStatus(w http.ResponseWriter, r *http.Request) {
 	if updatedOrder == nil {
 		http.Error(w, "Order not found", http.StatusNotFound)
 		return
+	}
+
+	if len(restoredProducts) > 0 {
+		a.store.saveProductsToDisk()
+		a.persistRestoredProductsDBAndWS(restoredProducts)
 	}
 
 	if a.store.db != nil {
