@@ -1066,6 +1066,59 @@ func (s *Store) saveCashTxToDisk() {
 	saveJSONAtomic(filePath, copied)
 }
 
+func (s *Store) saveCashTxToDiskLocked() {
+	dataDir := "data"
+	if err := os.MkdirAll(dataDir, 0755); err != nil {
+		return
+	}
+	copied := make([]CashTransaction, len(s.cashTransactions))
+	copy(copied, s.cashTransactions)
+	saveJSONAtomic(filepath.Join(dataDir, "cash_tx.json"), copied)
+}
+
+func (s *Store) recordOrderIncomeCashTxLocked(o Order) bool {
+	if o.ID == "" || o.TotalAmount <= 0 {
+		return false
+	}
+	for _, tx := range s.cashTransactions {
+		if tx.ReferenceID == o.ID && tx.Type == "income" {
+			return false
+		}
+	}
+	now := time.Now()
+	cashTx := CashTransaction{
+		ID:          fmt.Sprintf("ctx_%d", now.UnixNano()),
+		Date:        now.Format("2006-01-02"),
+		Type:        "income",
+		Category:    "Penjualan PO",
+		Description: fmt.Sprintf("Pesanan %s (%s)", o.OrderNumber, o.CustomerName),
+		Amount:      o.TotalAmount,
+		ReferenceID: o.ID,
+		CreatedAt:   now,
+	}
+	s.cashTransactions = append([]CashTransaction{cashTx}, s.cashTransactions...)
+	return true
+}
+
+func (s *Store) removeOrderIncomeCashTxLocked(orderID string) bool {
+	if orderID == "" {
+		return false
+	}
+	removed := false
+	filtered := make([]CashTransaction, 0, len(s.cashTransactions))
+	for _, tx := range s.cashTransactions {
+		if tx.ReferenceID == orderID && tx.Type == "income" {
+			removed = true
+			continue
+		}
+		filtered = append(filtered, tx)
+	}
+	if removed {
+		s.cashTransactions = filtered
+	}
+	return removed
+}
+
 func (s *Store) loadCashTxFromDisk() {
 	filePath := filepath.Join("data", "cash_tx.json")
 	bytes, err := os.ReadFile(filePath)
@@ -2915,18 +2968,11 @@ func (a *App) handleOrders(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		// Otomatis catat transaksi kas masuk (Buku Kas & Jurnal Akuntansi)
-		cashTx := CashTransaction{
-			ID:          fmt.Sprintf("ctx_%d", now.UnixNano()),
-			Date:        now.Format("2006-01-02"),
-			Type:        "income",
-			Category:    "Penjualan PO",
-			Description: fmt.Sprintf("Pesanan %s (%s)", req.OrderNumber, req.CustomerName),
-			Amount:      req.TotalAmount,
-			ReferenceID: req.ID,
-			CreatedAt:   now,
+		// Catat ke Buku Kas hanya jika pesanan sudah berstatus lunas (paid)
+		cashTxRecorded := false
+		if strings.EqualFold(req.PaymentStatus, "paid") {
+			cashTxRecorded = a.store.recordOrderIncomeCashTxLocked(req)
 		}
-		a.store.cashTransactions = append([]CashTransaction{cashTx}, a.store.cashTransactions...)
 
 		// Deduct stock & update sold count
 		for _, item := range req.Items {
@@ -3013,6 +3059,9 @@ func (a *App) handleOrders(w http.ResponseWriter, r *http.Request) {
 		// Simpan riwayat pesanan & pengguna ke disk lokal
 		a.store.saveOrdersToDisk()
 		a.store.saveUsersToDisk()
+		if cashTxRecorded {
+			a.store.saveCashTxToDisk()
+		}
 
 		log.Printf("[PO Baru] %s untuk Panen: %s dari %s (Total: Rp%.0f)", req.OrderNumber, req.PODate, req.CustomerName, req.TotalAmount)
 		a.hub.broadcast <- WSMessage{
@@ -3193,6 +3242,7 @@ func (a *App) handleOrderDetail(w http.ResponseWriter, r *http.Request) {
 		var updatedOrder *Order
 		var restoredProducts []Product
 		var voucherRestored bool
+		var cashTxRemoved bool
 		var errorMsg string
 		for i, o := range a.store.orders {
 			if strings.EqualFold(o.ID, orderID) || strings.EqualFold(o.OrderNumber, orderID) {
@@ -3222,6 +3272,7 @@ func (a *App) handleOrderDetail(w http.ResponseWriter, r *http.Request) {
 				a.store.orders[i].UpdatedAt = time.Now()
 				restoredProducts = a.restoreOrderStockLocked(a.store.orders[i])
 				voucherRestored = a.restoreOrderVoucherLocked(a.store.orders[i])
+				cashTxRemoved = a.store.removeOrderIncomeCashTxLocked(a.store.orders[i].ID)
 				updatedOrder = &a.store.orders[i]
 				break
 			}
@@ -3258,6 +3309,9 @@ func (a *App) handleOrderDetail(w http.ResponseWriter, r *http.Request) {
 		}
 		if voucherRestored {
 			a.store.saveRedemptionsToDisk()
+		}
+		if cashTxRemoved {
+			a.store.saveCashTxToDisk()
 		}
 
 		log.Printf("[Pesanan Dibatalkan Pelanggan] %s", updatedOrder.OrderNumber)
@@ -3315,6 +3369,9 @@ func (a *App) handleOrderDetail(w http.ResponseWriter, r *http.Request) {
 		}
 
 		a.store.saveOrdersToDiskLocked()
+		if a.store.removeOrderIncomeCashTxLocked(deletedOrder.ID) {
+			a.store.saveCashTxToDiskLocked()
+		}
 		a.persistRestoredProductsDBAndWS(restoredProducts)
 
 		a.hub.broadcast <- WSMessage{
@@ -3388,6 +3445,7 @@ func (a *App) handleOrderStatus(w http.ResponseWriter, r *http.Request) {
 	a.store.mutex.Lock()
 	var updatedOrder *Order
 	var restoredProducts []Product
+	var cashTxChanged bool
 	var pointsToAward int
 	var customerPhoneToAward string
 	var customerNameToAward string
@@ -3543,6 +3601,18 @@ func (a *App) handleOrderStatus(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 
+			if isOrderCancelledStatus(a.store.orders[i].Status) ||
+				strings.EqualFold(a.store.orders[i].PaymentStatus, "refunded") ||
+				strings.EqualFold(a.store.orders[i].PaymentStatus, "unpaid") {
+				if a.store.removeOrderIncomeCashTxLocked(a.store.orders[i].ID) {
+					cashTxChanged = true
+				}
+			} else if strings.EqualFold(a.store.orders[i].PaymentStatus, "paid") {
+				if a.store.recordOrderIncomeCashTxLocked(a.store.orders[i]) {
+					cashTxChanged = true
+				}
+			}
+
 			updatedOrder = &a.store.orders[i]
 			break
 		}
@@ -3552,6 +3622,10 @@ func (a *App) handleOrderStatus(w http.ResponseWriter, r *http.Request) {
 	if updatedOrder == nil {
 		http.Error(w, "Order not found", http.StatusNotFound)
 		return
+	}
+
+	if cashTxChanged {
+		a.store.saveCashTxToDisk()
 	}
 
 	if len(restoredProducts) > 0 {
