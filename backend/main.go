@@ -690,8 +690,18 @@ func saveJSONAtomic(filePath string, v interface{}) {
 }
 
 func (s *Store) saveUsersToDisk() {
-	filePath := filepath.Join("data", "users.json")
 	s.mutex.RLock()
+	storedList := s.buildStoredUsersLocked()
+	s.mutex.RUnlock()
+	saveJSONAtomic(filepath.Join("data", "users.json"), storedList)
+}
+
+func (s *Store) saveUsersToDiskLocked() {
+	storedList := s.buildStoredUsersLocked()
+	saveJSONAtomic(filepath.Join("data", "users.json"), storedList)
+}
+
+func (s *Store) buildStoredUsersLocked() []StoredCustomerUser {
 	storedList := make([]StoredCustomerUser, len(s.users))
 	for i, u := range s.users {
 		storedList[i] = StoredCustomerUser{
@@ -715,8 +725,7 @@ func (s *Store) saveUsersToDisk() {
 			CreatedAt:        u.CreatedAt,
 		}
 	}
-	s.mutex.RUnlock()
-	saveJSONAtomic(filePath, storedList)
+	return storedList
 }
 
 func (s *Store) loadUsersFromDisk() {
@@ -773,6 +782,12 @@ func (s *Store) saveOrdersToDisk() {
 	copyList := make([]Order, len(s.orders))
 	copy(copyList, s.orders)
 	s.mutex.RUnlock()
+	saveJSONAtomic(filepath.Join("data", "orders.json"), copyList)
+}
+
+func (s *Store) saveOrdersToDiskLocked() {
+	copyList := make([]Order, len(s.orders))
+	copy(copyList, s.orders)
 	saveJSONAtomic(filepath.Join("data", "orders.json"), copyList)
 }
 
@@ -925,6 +940,12 @@ func (s *Store) saveRewardsToDisk() {
 	saveJSONAtomic(filepath.Join("data", "rewards.json"), copyList)
 }
 
+func (s *Store) saveRewardsToDiskLocked() {
+	copyList := make([]RewardItem, len(s.rewards))
+	copy(copyList, s.rewards)
+	saveJSONAtomic(filepath.Join("data", "rewards.json"), copyList)
+}
+
 func (s *Store) loadRewardsFromDisk() {
 	filePath := filepath.Join("data", "rewards.json")
 	bytes, err := os.ReadFile(filePath)
@@ -948,6 +969,12 @@ func (s *Store) saveRedemptionsToDisk() {
 	copyList := make([]RewardRedemption, len(s.rewardRedemptions))
 	copy(copyList, s.rewardRedemptions)
 	s.mutex.RUnlock()
+	saveJSONAtomic(filepath.Join("data", "redemptions.json"), copyList)
+}
+
+func (s *Store) saveRedemptionsToDiskLocked() {
+	copyList := make([]RewardRedemption, len(s.rewardRedemptions))
+	copy(copyList, s.rewardRedemptions)
 	saveJSONAtomic(filepath.Join("data", "redemptions.json"), copyList)
 }
 
@@ -1275,6 +1302,7 @@ func newStore(db *sql.DB) *Store {
 	s.loadRewardsFromDB()
 	s.loadRedemptionsFromDB()
 	s.loadProductsFromDB()
+	s.seedFallbackProductsIfEmpty()
 	go s.loadUsersFromSupabaseREST()
 	return s
 }
@@ -1622,6 +1650,141 @@ func (s *Store) seedDefaultData() {
 		time.Sleep(500 * time.Millisecond)
 		s.triggerScraperCrawl("", "all")
 	}()
+}
+
+// seedFallbackProductsIfEmpty mengisi katalog awal jika penyimpanan disk dan database masih kosong.
+func (s *Store) seedFallbackProductsIfEmpty() {
+	s.mutex.Lock()
+	if len(s.products) > 0 {
+		s.mutex.Unlock()
+		return
+	}
+	s.products = []Product{
+		{
+			ID:          "prod_bayam_segar",
+			Name:        "Bayam Hijau Petik Subuh",
+			CategoryID:  "cat_sayur",
+			Price:       3500,
+			CostPrice:   2000,
+			Unit:        "ikat",
+			Stock:       50,
+			Freshness:   "Segar Petik Subuh",
+			Origin:      "Pasuruan",
+			Description: "Bayam hijau segar dipetik subuh langsung dari kebun petani lokal, daun lebar dan batang renyah.",
+			ImageURL:    "/logo.webp",
+			Rating:      4.9,
+			SoldCount:   128,
+			IsPopular:   true,
+			POBatch:     "Panen Subuh Besok",
+		},
+		{
+			ID:          "prod_kangkung_subuh",
+			Name:        "Kangkung Akar Segar",
+			CategoryID:  "cat_sayur",
+			Price:       3000,
+			CostPrice:   1800,
+			Unit:        "ikat",
+			Stock:       60,
+			Freshness:   "Segar Petik Subuh",
+			Origin:      "Pasuruan",
+			Description: "Kangkung segar batang renyah cocok untuk tumis kangkung terasi atau cah bawang putih.",
+			ImageURL:    "/logo.webp",
+			Rating:      4.8,
+			SoldCount:   95,
+			IsPopular:   true,
+			POBatch:     "Panen Subuh Besok",
+		},
+		{
+			ID:            "prod_cabai_rawit_200g",
+			Name:          "Cabai Rawit Merah Nongkojajar",
+			CategoryID:    "cat_bumbu",
+			Price:         14000,
+			CostPrice:     10400,
+			DiscountPrice: 12500,
+			Unit:          "200g",
+			Stock:         40,
+			Freshness:     "Petik Subuh Kebun",
+			Origin:        "Nongkojajar, Pasuruan",
+			Description:   "Cabai rawit merah pedas mantap langsung dari dataran tinggi Nongkojajar.",
+			ImageURL:      "/logo.webp",
+			Rating:        4.9,
+			SoldCount:     210,
+			IsFlashSale:   true,
+			IsPopular:     true,
+			POBatch:       "Panen Subuh Besok",
+		},
+		{
+			ID:          "prod_bawang_merah_250g",
+			Name:        "Bawang Merah Kering Super",
+			CategoryID:  "cat_bumbu",
+			Price:       9500,
+			CostPrice:   6500,
+			Unit:        "250g",
+			Stock:       80,
+			Freshness:   "Kering Gantung Pilihan",
+			Origin:      "Sukorejo, Pasuruan",
+			Description: "Bawang merah pilihan ukuran seragam, wangi tajam, dan tahan lama.",
+			ImageURL:    "/logo.webp",
+			Rating:      4.9,
+			SoldCount:   175,
+			IsPopular:   true,
+			POBatch:     "Panen Subuh Besok",
+		},
+		{
+			ID:          "prod_beras_premium_5kg",
+			Name:        "Beras Premium Pulen 5kg",
+			CategoryID:  "cat_sembako",
+			Price:       72000,
+			CostPrice:   64000,
+			Unit:        "5kg",
+			Stock:       30,
+			Freshness:   "Giling Baru",
+			Origin:      "Jawa Timur",
+			Description: "Beras putih pulen bersih tanpa pemutih dan pewangi buatan, cocok untuk konsumsi harian keluarga.",
+			ImageURL:    "/logo.webp",
+			Rating:      5.0,
+			SoldCount:   84,
+			IsPopular:   true,
+			POBatch:     "Panen Subuh Besok",
+		},
+		{
+			ID:            "prod_ayam_broiler_1kg",
+			Name:          "Ayam Potong Segar Utuh",
+			CategoryID:    "cat_lauk",
+			Price:         34000,
+			CostPrice:     27000,
+			DiscountPrice: 31500,
+			Unit:          "ekor (~1kg)",
+			Stock:         25,
+			Freshness:     "Potong Subuh Halal",
+			Origin:        "Pasuruan",
+			Description:   "Daging ayam broiler segar potong subuh, bersih tanpa jeroan dan siap olah.",
+			ImageURL:      "/logo.webp",
+			Rating:        4.9,
+			SoldCount:     112,
+			IsFlashSale:   true,
+			POBatch:       "Panen Subuh Besok",
+		},
+		{
+			ID:          "prod_pisang_cavendish",
+			Name:        "Pisang Cavendish Manis",
+			CategoryID:  "cat_buah",
+			Price:       18000,
+			CostPrice:   13000,
+			Unit:        "sisir",
+			Stock:       35,
+			Freshness:   "Matang Pohon",
+			Origin:      "Malang",
+			Description: "Pisang Cavendish kulit mulus, daging buah lembut dan manis alami.",
+			ImageURL:    "/logo.webp",
+			Rating:      4.8,
+			SoldCount:   63,
+			POBatch:     "Panen Subuh Besok",
+		},
+	}
+	s.mutex.Unlock()
+	s.saveProductsToDisk()
+	log.Printf("[Storage] Katalog kosong — %d produk awal JogoPawon otomatis dibuat.\n", len(s.products))
 }
 
 // ==========================================
@@ -2712,7 +2875,7 @@ func (a *App) handleOrders(w http.ResponseWriter, r *http.Request) {
 					break
 				}
 			}
-			a.store.saveRedemptionsToDisk()
+			a.store.saveRedemptionsToDiskLocked()
 		}
 
 		// Pastikan akun pelanggan tercatat (Koin pesanan baru diberikan ketika pembayaran LUNAS diverifikasi admin)
@@ -3055,7 +3218,7 @@ func (a *App) handleOrderDetail(w http.ResponseWriter, r *http.Request) {
 			_, _ = a.store.db.Exec("DELETE FROM orders WHERE id = $1 OR order_number = $1", deletedOrder.ID)
 		}
 
-		a.store.saveOrdersToDisk()
+		a.store.saveOrdersToDiskLocked()
 
 		a.hub.broadcast <- WSMessage{
 			Event:   "ORDER_DELETED",
@@ -3283,7 +3446,7 @@ func (a *App) handleOrderStatus(w http.ResponseWriter, r *http.Request) {
 							break
 						}
 					}
-					a.store.saveRedemptionsToDisk()
+					a.store.saveRedemptionsToDiskLocked()
 				}
 			}
 
@@ -3851,8 +4014,8 @@ func (a *App) handleRedeemReward(w http.ResponseWriter, r *http.Request) {
 		`, selectedReward.ID)
 	}
 
-	a.store.saveUsersToDisk()
-	a.store.saveRewardsToDisk()
+	a.store.saveUsersToDiskLocked()
+	a.store.saveRewardsToDiskLocked()
 
 	now := time.Now()
 	claimNumber := fmt.Sprintf("RDM-%s-%03d", now.Format("20060102"), len(a.store.rewardRedemptions)+1)
@@ -3885,7 +4048,7 @@ func (a *App) handleRedeemReward(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.store.rewardRedemptions = append([]RewardRedemption{newClaim}, a.store.rewardRedemptions...)
-	a.store.saveRedemptionsToDisk()
+	a.store.saveRedemptionsToDiskLocked()
 
 	if a.store.db != nil {
 		_, _ = a.store.db.Exec(`
@@ -4067,8 +4230,8 @@ func (a *App) handleRewardRedemptionAction(w http.ResponseWriter, r *http.Reques
 				}
 			}
 			a.store.totalPointsRedeemed -= targetClaim.PointsSpent
-			a.store.saveUsersToDisk()
-			a.store.saveRewardsToDisk()
+			a.store.saveUsersToDiskLocked()
+			a.store.saveRewardsToDiskLocked()
 		}
 	default:
 		http.Error(w, "Aksi tidak valid (gunakan approve, ship, complete, atau reject)", http.StatusBadRequest)
@@ -4077,7 +4240,7 @@ func (a *App) handleRewardRedemptionAction(w http.ResponseWriter, r *http.Reques
 
 	targetClaim.UpdatedAt = now
 	a.store.rewardRedemptions[claimIdx] = *targetClaim
-	a.store.saveRedemptionsToDisk()
+	a.store.saveRedemptionsToDiskLocked()
 
 	if a.store.db != nil {
 		_, _ = a.store.db.Exec(`
@@ -4533,7 +4696,7 @@ func (a *App) handleCustomerRegister(w http.ResponseWriter, r *http.Request) {
 		}
 
 		targetUser.Token = a.generateCustomerToken(targetUser.ID, targetUser.Phone)
-		a.store.saveUsersToDisk()
+		a.store.saveUsersToDiskLocked()
 		go a.store.syncUserToSupabaseREST(*targetUser)
 
 		log.Printf("[Guest Upgraded] Akun tamu %s (%s) berhasil ditingkatkan menjadi akun resmi (+50 poin, Total: %d poin)\n", targetUser.Name, targetUser.Phone, targetUser.Points)
@@ -4594,7 +4757,7 @@ func (a *App) handleCustomerRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.store.users = append(a.store.users, newUser)
-	a.store.saveUsersToDisk()
+	a.store.saveUsersToDiskLocked()
 	go a.store.syncUserToSupabaseREST(newUser)
 
 	newUser.Token = a.generateCustomerToken(newUser.ID, newUser.Phone)
@@ -5015,7 +5178,7 @@ func (a *App) handleCustomerProfile(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Simpan ke disk lokal & sinkronisasi Supabase REST
-		a.store.saveUsersToDisk()
+		a.store.saveUsersToDiskLocked()
 		go a.store.syncUserToSupabaseREST(*updatedUser)
 
 		w.Header().Set("Content-Type", "application/json")
@@ -5241,7 +5404,7 @@ func (a *App) handleApplyReferral(w http.ResponseWriter, r *http.Request) {
 		_, _ = a.store.db.Exec(`UPDATE users SET referral_count = referral_count + 1 WHERE id = $1`, inviter.ID)
 	}
 
-	a.store.saveUsersToDisk()
+	a.store.saveUsersToDiskLocked()
 
 	// Broadcast user update
 	a.hub.broadcast <- WSMessage{Event: "USER_UPDATED", Payload: *buyer}
