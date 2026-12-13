@@ -1,0 +1,46 @@
+name: Deploy ke VPS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-vps-main
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Cek kredensial deploy
+        id: creds
+        env:
+          VPS_PASSWORD: ${{ secrets.VPS_PASSWORD }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          if [ -n "$VPS_PASSWORD" ] || [ -n "$VPS_SSH_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Secret VPS_PASSWORD atau VPS_SSH_KEY belum diisi; deploy dilewati."
+          fi
+
+      - name: Deploy via SSH
+        if: steps.creds.outputs.ready == 'true'
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST || '203.175.127.254' }}
+          port: ${{ secrets.VPS_PORT || 2289 }}
+          username: ${{ secrets.VPS_USER || 'root' }}
+          password: ${{ secrets.VPS_PASSWORD }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 30m
+          script_stop: true
+          script: |
+            set -e
+            cd "$(docker inspect jogopawon-backend --format '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}')"
+            bash update-vps.sh
+            sleep 3
+            curl -fsS http://127.0.0.1:8086/ > /dev/null
+            echo "Deploy selesai dan web lokal VPS merespons."
