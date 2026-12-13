@@ -19,7 +19,6 @@ import { api, realtime } from '../services/api';
 import { compressImage } from '../utils/imageCompressor';
 import { PriceRadarScraper } from './PriceRadarScraper';
 import { ThermalReceiptModal } from './ThermalReceiptModal';
-import { KgOnsProfitCalculatorModal } from './KgOnsProfitCalculatorModal';
 import { groupOrdersByCluster, groupOrdersByDesa, PASURUAN_DELIVERY_CLUSTERS, ClusterOrderGroup, DesaOrderGroup, SequencedOrderItem } from '../utils/deliveryCluster';
 import {
   calculateSmartPrice,
@@ -204,10 +203,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   });
   const [isSmartConfigModalOpen, setIsSmartConfigModalOpen] = useState<boolean>(false);
   const [smartPricingFilter, setSmartPricingFilter] = useState<'all' | 'critical' | 'fair' | 'healthy'>('all');
-
-  // Kalkulator Laba Ons ke Kg State
-  const [isKgOnsModalOpen, setIsKgOnsModalOpen] = useState<boolean>(false);
-  const [calculatorTargetProduct, setCalculatorTargetProduct] = useState<Product | null>(null);
 
   // Real-time Low Margin Alert State (Hanya untuk produk /kg yang untung < Rp 500)
   const [lowMarginAlert, setLowMarginAlert] = useState<{
@@ -849,49 +844,6 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
       if (lowMarginAlert?.productId === prod.id) {
         setLowMarginAlert(null);
       }
-    }
-  };
-
-  // Helper untuk menerapkan varian eceran dari Kalkulator Ons ke Kg
-  const handleApplyRetailVariant = async (
-    targetProd: Product,
-    variantName: string,
-    retailPrice: number,
-    retailCost: number,
-    retailGrams: number
-  ) => {
-    try {
-      const currentVariants = targetProd.variants ? [...targetProd.variants] : [];
-      const existingIdx = currentVariants.findIndex(
-        (v) => (v.name || '').toLowerCase() === variantName.toLowerCase() || v.weight_g === retailGrams
-      );
-
-      const newVar: ProductVariant = {
-        id: existingIdx >= 0 ? currentVariants[existingIdx].id : `var_${Date.now()}_${retailGrams}g`,
-        name: variantName,
-        unit: 'ons',
-        unit_type: 'berat',
-        weight_g: retailGrams,
-        price: retailPrice,
-        cost_price: retailCost,
-      };
-
-      if (existingIdx >= 0) {
-        currentVariants[existingIdx] = newVar;
-      } else {
-        currentVariants.unshift(newVar);
-      }
-
-      await onUpdateProduct({
-        ...targetProd,
-        variants: currentVariants,
-      });
-
-      setPriceSaveSuccess(`Varian "${variantName}" (${formatRupiah(retailPrice)}) berhasil diterapkan ke ${targetProd.name}!`);
-      setTimeout(() => setPriceSaveSuccess(null), 3500);
-      onRefreshData();
-    } catch (e: any) {
-      alert('Gagal menerapkan varian: ' + (e.message || 'Error'));
     }
   };
 
@@ -3414,11 +3366,11 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
               <div className="flex items-center gap-2">
                 <span className="text-xl">🥬</span>
                 <h3 className="text-base font-black text-slate-900">
-                  Katalog & Pengaturan Harga Harian Subuh
+                  Daftar Barang & Harga
                 </h3>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                Sesuaikan harga modal beli pasar dan harga jual harian. Keuntungan toko & 1% poin pelanggan dihitung real-time.
+                Isi harga beli dan harga jual barang. Untung toko dan poin pelanggan dihitung otomatis.
               </p>
             </div>
 
@@ -3435,7 +3387,7 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
                   }`}
                 >
                   <Zap className="w-3.5 h-3.5" />
-                  Mode Cepat (Tabel Harian)
+                  Tabel Harga Cepat
                 </button>
                 <button
                   type="button"
@@ -3447,7 +3399,7 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
                   }`}
                 >
                   <Package className="w-3.5 h-3.5" />
-                  Mode Kartu
+                  Tampilan Kartu
                 </button>
               </div>
 
@@ -3602,17 +3554,17 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <h3 className="text-sm sm:text-base font-black text-white">
-                          Mesin Harga Pintar & Proteksi Keuntungan
+                          Bantuan Atur Harga Otomatis
                         </h3>
                         <span className="bg-emerald-500/20 text-emerald-400 text-[10px] font-black px-2 py-0.5 rounded-full border border-emerald-500/30 flex items-center gap-1">
-                          <Sparkles className="w-3 h-3 text-emerald-300" /> Auto-Floor Min Rp {smartConfig.defaultFloorMargin.toLocaleString('id-ID')}
+                          <Sparkles className="w-3 h-3 text-emerald-300" /> Untung minimal Rp {smartConfig.defaultFloorMargin.toLocaleString('id-ID')}
                         </span>
                         <span className="bg-teal-500/20 text-teal-300 text-[10px] font-bold px-2 py-0.5 rounded-full border border-teal-500/30">
-                          Rounding Kelipatan Rp {smartConfig.roundingStep}
+                          Harga dibulatkan per Rp {smartConfig.roundingStep}
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-300 mt-1">
-                        Sistem otomatis menghitung susut sayur {smartConfig.includeShrinkage ? 'aktif (5-8%)' : 'nonaktif'}, biaya kemas plastik seal {smartConfig.includePackagingCost ? '(Rp 250)' : '(Rp 0)'}, dan membulatkan harga ke atas agar bebas uang receh di pembeli.
+                        Sistem bisa bantu hitung susut sayur {smartConfig.includeShrinkage ? '(5-8%)' : ''}, biaya plastik {smartConfig.includePackagingCost ? '(Rp 250)' : ''}, dan membulatkan harga supaya pembeli tidak perlu uang receh.
                       </p>
                     </div>
                   </div>
@@ -3620,25 +3572,12 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
                   <div className="flex items-center gap-2 flex-wrap">
                     <button
                       type="button"
-                      onClick={() => {
-                        setCalculatorTargetProduct(null);
-                        setIsKgOnsModalOpen(true);
-                      }}
-                      className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black px-3.5 py-2 rounded-xl flex items-center gap-1.5 shadow-lg shadow-emerald-600/20 transition-all cursor-pointer active:scale-95"
-                      title="Kalkulator Konversi Laba Eceran (1 Ons ke 1 Kg)"
-                    >
-                      <Calculator className="w-3.5 h-3.5" />
-                      <span>🧮 Kalkulator Laba Ons ke Kg</span>
-                    </button>
-
-                    <button
-                      type="button"
                       onClick={() => setIsSmartConfigModalOpen(true)}
                       className="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold px-3 py-2 rounded-xl border border-slate-700 flex items-center gap-1.5 transition-colors cursor-pointer"
-                      title="Atur parameter ambang batas laba & pembulatan"
+                      title="Atur batas untung minimal & pembulatan harga"
                     >
                       <Settings className="w-3.5 h-3.5 text-slate-400" />
-                      <span>Atur Rumus Pintar</span>
+                      <span>Atur Pengaturan</span>
                     </button>
 
                     <button
@@ -3646,10 +3585,10 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
                       disabled={marginAnalysis.criticalCount === 0 || isSavingPrices}
                       onClick={handleApplySmartMarkupAll}
                       className="bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 disabled:opacity-40 text-slate-950 text-xs font-black px-4 py-2 rounded-xl flex items-center gap-1.5 shadow-lg shadow-emerald-500/20 transition-all cursor-pointer active:scale-95"
-                      title="Otomatis naikkan semua produk kiloan yang untungnya di bawah Rp 500 & bulatkan ke atas"
+                      title="Otomatis naikkan harga produk yang untungnya di bawah batas minimal & bulatkan ke atas"
                     >
                       <Sparkles className="w-4 h-4" />
-                      <span>Auto-Markup Semua ({marginAnalysis.criticalCount} Produk Tekor)</span>
+                      <span>Naikkan Harga Otomatis ({marginAnalysis.criticalCount} Produk)</span>
                     </button>
                   </div>
                 </div>
@@ -3665,14 +3604,14 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-bold text-rose-300 uppercase tracking-wider">Kiloan Tekor (&lt; Rp 500)</span>
+                      <span className="text-[10px] font-bold text-rose-300 uppercase tracking-wider">Untung Terlalu Kecil</span>
                       {marginAnalysis.criticalCount > 0 && <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />}
                     </div>
                     <span className="text-xl font-black text-rose-400 block mt-1">
                       {marginAnalysis.criticalCount} Produk
                     </span>
                     <span className="text-[10px] text-slate-400 mt-0.5 block">
-                      Hanya Satuan Kg (Min Untung Rp 500)
+                      Untung di bawah batas minimal
                     </span>
                   </div>
 
@@ -3684,12 +3623,12 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
                         : 'bg-slate-800/70 border-slate-700/80 hover:border-amber-500/60'
                     }`}
                   >
-                    <span className="text-[10px] font-bold text-amber-300 uppercase tracking-wider block">Margin Pas</span>
+                    <span className="text-[10px] font-bold text-amber-300 uppercase tracking-wider block">Untung Cukup</span>
                     <span className="text-xl font-black text-amber-400 block mt-1">
                       {marginAnalysis.fairCount} Produk
                     </span>
                     <span className="text-[10px] text-slate-400 mt-0.5 block">
-                      Laba Rp {smartConfig.defaultFloorMargin.toLocaleString('id-ID')} - Rp 999
+                      Untung sedang, masih aman
                     </span>
                   </div>
 
@@ -3701,22 +3640,22 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
                         : 'bg-slate-800/70 border-slate-700/80 hover:border-emerald-500/60'
                     }`}
                   >
-                    <span className="text-[10px] font-bold text-emerald-300 uppercase tracking-wider block">Margin Sehat</span>
+                    <span className="text-[10px] font-bold text-emerald-300 uppercase tracking-wider block">Untung Bagus</span>
                     <span className="text-xl font-black text-emerald-400 block mt-1">
                       {marginAnalysis.healthyCount} Produk
                     </span>
                     <span className="text-[10px] text-slate-400 mt-0.5 block">
-                      Laba &ge; Rp 1.000 / item
+                      Untung &ge; Rp 1.000 per item
                     </span>
                   </div>
 
                   <div className="p-3.5 rounded-2xl border bg-slate-800/70 border-slate-700/80">
-                    <span className="text-[10px] font-bold text-teal-300 uppercase tracking-wider block">Potensi Tambahan Laba</span>
+                    <span className="text-[10px] font-bold text-teal-300 uppercase tracking-wider block">Tambahan Untung</span>
                     <span className="text-xl font-black text-teal-300 block mt-1">
                       +{formatRupiah(marginAnalysis.totalPotentialGain)}
                     </span>
                     <span className="text-[10px] text-slate-400 mt-0.5 block">
-                      Jika semua produk tekor dimarkup
+                      Kalau harga dinaikkan otomatis
                     </span>
                   </div>
                 </div>
@@ -3725,7 +3664,7 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
                   <div className="flex items-center justify-between text-xs bg-slate-800/90 px-3.5 py-2 rounded-xl border border-slate-700">
                     <span className="text-slate-300 flex items-center gap-1.5">
                       <Filter className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Menampilkan: <strong className="text-white uppercase">{smartPricingFilter === 'critical' ? 'Hanya Produk Tekor (Butuh Markup)' : smartPricingFilter === 'fair' ? 'Hanya Produk Margin Pas' : 'Hanya Produk Margin Sehat'}</strong></span>
+                      <span>Menampilkan: <strong className="text-white uppercase">{smartPricingFilter === 'critical' ? 'Hanya Untung Kecil' : smartPricingFilter === 'fair' ? 'Hanya Untung Cukup' : 'Hanya Untung Bagus'}</strong></span>
                     </span>
                     <button
                       type="button"
@@ -3747,16 +3686,15 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="text-xs font-black text-white">
-                            ⚠️ NOTIFIKASI HARGA: Keuntungan Kiloan di Bawah Rp 500!
+                            ⚠️ Untung Terlalu Kecil (di bawah Rp 500)
                           </span>
                           <span className="text-[10px] bg-rose-500 text-white font-bold px-2 py-0.2 rounded-md">
                             Satuan: /{lowMarginAlert.unit}
                           </span>
                         </div>
                         <p className="text-[11px] text-rose-200 mt-0.5">
-                          Produk <strong>{lowMarginAlert.productName}</strong> keuntungannya saat ini hanya{' '}
-                          <strong className="text-white underline">{formatRupiah(lowMarginAlert.currentProfit)}</strong> / kg. Batas minimal laba kiloan adalah{' '}
-                          <strong>Rp 500</strong>. Disarankan menaikkan harga menjadi{' '}
+                          Untung produk <strong>{lowMarginAlert.productName}</strong> sekarang hanya{' '}
+                          <strong className="text-white underline">{formatRupiah(lowMarginAlert.currentProfit)}</strong>. Sebaiknya harga dinaikkan menjadi{' '}
                           <strong className="text-emerald-300">{formatRupiah(lowMarginAlert.suggestedPrice)}</strong>.
                         </p>
                       </div>
@@ -3792,7 +3730,7 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
                   <div className="flex items-center gap-2">
                     <span className="text-base">⚡</span>
                     <span>
-                      <strong>Tips Subuh:</strong> Masukkan modal beli kulakan pasar di kolom <strong>Modal HPP</strong>. Jika laba di bawah Rp {smartConfig.defaultFloorMargin.toLocaleString('id-ID')}, tombol <strong>Saran Pintar</strong> akan menyala otomatis!
+                      <strong>Tips:</strong> Isi <strong>Harga Beli (Modal)</strong> dari pasar. Kalau untung di bawah Rp {smartConfig.defaultFloorMargin.toLocaleString('id-ID')}, tombol <strong>Saran Pintar</strong> akan muncul otomatis.
                     </span>
                   </div>
                   {Object.keys(quickPriceEdits).length > 0 && (
@@ -3807,13 +3745,13 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
                     <thead className="bg-slate-50 text-slate-500 uppercase font-black tracking-wider text-[10px] border-b border-slate-200">
                       <tr>
                         <th className="py-3 px-3 w-12 text-center">Foto</th>
-                        <th className="py-3 px-3 min-w-[180px]">Nama Produk & Satuan</th>
-                        <th className="py-3 px-3 min-w-[170px] w-44">Modal HPP (Beli Pasar)</th>
-                        <th className="py-3 px-3 min-w-[170px] w-44">Harga Jual Pelanggan</th>
-                        <th className="py-3 px-3 w-36 text-center">Keuntungan (Laba Bersih)</th>
-                        <th className="py-3 px-3 w-32 text-center">1% Poin Pelanggan</th>
-                        <th className="py-3 px-3 w-28 text-center">Stok Ready</th>
-                        <th className="py-3 px-3 w-36 text-center">Kelola Varian Berat</th>
+                        <th className="py-3 px-3 min-w-[180px]">Nama Barang & Satuan</th>
+                        <th className="py-3 px-3 min-w-[170px] w-44">Harga Beli (Modal)</th>
+                        <th className="py-3 px-3 min-w-[170px] w-44">Harga Jual</th>
+                        <th className="py-3 px-3 w-36 text-center">Untung Toko</th>
+                        <th className="py-3 px-3 w-32 text-center">Poin Pelanggan</th>
+                        <th className="py-3 px-3 w-28 text-center">Stok</th>
+                        <th className="py-3 px-3 w-36 text-center">Ukuran / Varian</th>
                         <th className="py-3 px-3 w-28 text-center">Aksi</th>
                       </tr>
                     </thead>
@@ -3891,7 +3829,7 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
                                   {hasVariants && (
                                     <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1">
                                       <Scale className="w-3 h-3 text-emerald-600" />
-                                      {prod.variants!.length} Varian Timbangan
+                                      {prod.variants!.length} Ukuran
                                     </span>
                                   )}
                                   <span className="bg-slate-50 text-slate-500 text-[9px] px-1.5 py-0.5 rounded border border-slate-200">
@@ -4059,38 +3997,23 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
                                     }`}
                                   >
                                     <Scale className="w-3.5 h-3.5 text-emerald-600" />
-                                    {hasVariants ? `${prod.variants!.length} Varian Berat` : '+ Atur Varian'}
+                                    {hasVariants ? `${prod.variants!.length} Ukuran` : '+ Atur Ukuran'}
                                   </button>
 
                                   {isModified && hasVariants && (
                                     <span className="text-[9px] text-emerald-700 font-bold bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 block animate-pulse">
-                                      ⚡ Varian auto-update
+                                      ⚡ Ukuran auto-update
                                     </span>
-                                  )}
-
-                                  {isKgUnit(prod.unit) && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setCalculatorTargetProduct(prod);
-                                        setIsKgOnsModalOpen(true);
-                                      }}
-                                      className="text-[10px] font-black text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-lg flex items-center justify-center gap-1 mx-auto transition-colors shadow-2xs cursor-pointer"
-                                      title={`Hitung untung eceran 1 Ons ke 1 Kg untuk ${prod.name}`}
-                                    >
-                                      <Calculator className="w-3 h-3 text-emerald-600" />
-                                      <span>Hitung Ons/Kg</span>
-                                    </button>
                                   )}
 
                                   <button
                                     type="button"
                                     onClick={() => handleQuickAutoRecalculateVariants(prod, 'bumbu')}
                                     className="text-[10px] font-bold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2 py-0.5 rounded-lg flex items-center justify-center gap-1 mx-auto transition-colors shadow-2xs"
-                                    title="Hitung otomatis harga 1 Ons s/d 1 Kg (Eceran sedikit markup, kiloan grosir murah)"
+                                    title="Hitung otomatis harga eceran (1 Ons s/d 1 Kg)"
                                   >
                                     <Zap className="w-3 h-3 text-amber-600" />
-                                    Auto-Kalkulasi
+                                    Hitung Otomatis
                                   </button>
                                 </div>
                               </td>
@@ -4259,7 +4182,7 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
                           }`}
                         >
                           <Scale className="w-3.5 h-3.5 text-emerald-600" />
-                          {hasVariants ? `${prod.variants!.length} Varian Berat` : '+ Atur Varian'}
+                          {hasVariants ? `${prod.variants!.length} Ukuran` : '+ Atur Ukuran'}
                         </button>
 
                         <div className="flex items-center gap-1.5">
@@ -5708,7 +5631,7 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
                         className="text-[11px] font-bold text-emerald-800 bg-emerald-100 hover:bg-emerald-200 px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1"
                       >
                         <Scale className="w-3 h-3 text-emerald-700" />
-                        Kelola Varian Berat (1 Ons, dll)
+                        Atur Ukuran (1 Ons, dll)
                       </button>
                     </div>
                   </div>
@@ -6214,15 +6137,15 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
                   </span>
                   <div>
                     <h3 className="text-base sm:text-lg font-black text-slate-900 leading-tight">
-                      Atur Varian Berat Timbangan
+                      Atur Ukuran & Berat
                     </h3>
                     <p className="text-xs text-emerald-700 font-bold">
-                      Produk: {variantTargetProduct.name} (Satuan Dasar: {variantTargetProduct.unit})
+                      Barang: {variantTargetProduct.name} (Satuan Dasar: {variantTargetProduct.unit})
                     </p>
                   </div>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Atur kelipatan berat (contoh: 1 Ons, 1/4 kg, 1/2 kg, 3/4 kg, 1 kg). Masukkan modal kulakan dan harga jual, sistem otomatis menghitung laba dan mengalokasikan 1% keuntungan ke poin pelanggan.
+                  Atur ukuran jualan (contoh: 1 Ons, 1/4 kg, 1/2 kg, 1 kg). Isi harga beli dan harga jual, untung toko dan poin pelanggan dihitung otomatis.
                 </p>
               </div>
 
@@ -6240,49 +6163,35 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <span className="font-black text-emerald-900 flex items-center gap-1.5">
                   <Calculator className="w-4 h-4 text-emerald-600" />
-                  Rumus Cerdas: Beli Kiloan Murah (Grosir), Beli Eceran Sedikit Markup
+                  Cara Kerja: Beli Banyak Lebih Murah, Beli Eceran Sedikit Lebih Mahal
                 </span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCalculatorTargetProduct(variantTargetProduct);
-                      setIsKgOnsModalOpen(true);
-                    }}
-                    className="text-[10px] font-black bg-emerald-700 hover:bg-emerald-800 text-white px-2.5 py-1 rounded-lg flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
-                    title="Buka kalkulator simulasi keuntungan 1 ons ke 1 kg"
-                  >
-                    <Calculator className="w-3 h-3" />
-                    <span>🧮 Kalkulator Laba Ons ➔ Kg</span>
-                  </button>
-                  <span className="text-[10px] font-bold bg-white text-emerald-800 px-2 py-0.5 rounded-md border border-emerald-200 shadow-2xs">
-                    Standar Pedagang Pasar Modern
-                  </span>
-                </div>
+                <span className="text-[10px] font-bold bg-white text-emerald-800 px-2 py-0.5 rounded-md border border-emerald-200 shadow-2xs">
+                  Standar Pedagang Pasar
+                </span>
               </div>
               <p className="text-[11px] text-slate-600 leading-relaxed">
-                Pembelian <strong>1 kg</strong> adalah harga dasar termurah per gram. Pembelian eceran diberi sedikit markup wajar untuk menutup biaya kantong plastik, tenaga menimbang, dan susut timbangan:
+                Harga <strong>1 kg</strong> adalah harga paling murah per gram. Pembelian eceran diberi tambahan sedikit untuk menutup biaya kantong plastik, tenaga menimbang, dan susut timbangan:
               </p>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-center font-bold text-[11px]">
                 <div className="bg-white p-2 rounded-xl border border-emerald-100 shadow-2xs">
                   <span className="text-slate-500 block text-[10px]">1 Ons (100g)</span>
-                  <span className="text-emerald-700 font-black">+20% Markup</span>
-                  <span className="text-[9px] text-slate-400 block font-normal">Ketengan praktis</span>
+                  <span className="text-emerald-700 font-black">+20%</span>
+                  <span className="text-[9px] text-slate-400 block font-normal">Beli sedikit</span>
                 </div>
                 <div className="bg-white p-2 rounded-xl border border-emerald-100 shadow-2xs">
                   <span className="text-slate-500 block text-[10px]">1/4 kg (250g)</span>
-                  <span className="text-emerald-700 font-black">+12% Markup</span>
-                  <span className="text-[9px] text-slate-400 block font-normal">Ukuran masak 2 hari</span>
+                  <span className="text-emerald-700 font-black">+12%</span>
+                  <span className="text-[9px] text-slate-400 block font-normal">Untuk masak 2 hari</span>
                 </div>
                 <div className="bg-white p-2 rounded-xl border border-emerald-100 shadow-2xs">
                   <span className="text-slate-500 block text-[10px]">1/2 kg (500g)</span>
-                  <span className="text-emerald-700 font-black">+6% Markup</span>
-                  <span className="text-[9px] text-slate-400 block font-normal">Porsi mingguan</span>
+                  <span className="text-emerald-700 font-black">+6%</span>
+                  <span className="text-[9px] text-slate-400 block font-normal">Untuk seminggu</span>
                 </div>
                 <div className="bg-white p-2 rounded-xl border border-emerald-100 shadow-2xs">
                   <span className="text-slate-500 block text-[10px]">1 kg (1000g)</span>
-                  <span className="text-emerald-900 font-black">Termurah (0%)</span>
-                  <span className="text-[9px] text-emerald-600 block font-normal">Harga grosir hemat</span>
+                  <span className="text-emerald-900 font-black">Paling Murah</span>
+                  <span className="text-[9px] text-emerald-600 block font-normal">Harga grosir</span>
                 </div>
               </div>
             </div>
@@ -7713,18 +7622,6 @@ Terima kasih atas kepercayaannya berbelanja di JogoPawon Mart. 🙏🥬`;
           </div>
         </div>
       )}
-
-      {/* Modal Kalkulator Konversi Laba Eceran (Ons ke Kg) */}
-      <KgOnsProfitCalculatorModal
-        isOpen={isKgOnsModalOpen}
-        onClose={() => {
-          setIsKgOnsModalOpen(false);
-          setCalculatorTargetProduct(null);
-        }}
-        initialProduct={calculatorTargetProduct}
-        products={products}
-        onApplyRetailVariant={handleApplyRetailVariant}
-      />
 
       {/* Toast Notification Banner */}
       {rewardToast && (

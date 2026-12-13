@@ -27,12 +27,9 @@ import {
   Scale,
   Coins,
   Play,
-  Calculator,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import confetti from 'canvas-confetti';
-import { isKgUnit } from '../utils/smartPricing';
-import { KgOnsProfitCalculatorModal } from './KgOnsProfitCalculatorModal';
 
 interface ProductDetailProps {
   product: Product;
@@ -83,7 +80,6 @@ export const ProductDetail: React.FC<ProductDetailProps> = ({
   // Selected variant state (e.g. 1 Ons, 1/4 kg, 1/2 kg, 3/4 kg, 1 kg)
   // Wajib tidak aktif otomatis di awal! User harus klik sendiri varian yang diinginkan.
   const [selectedVariant, setSelectedVariant] = useState<ProductVariant | null>(null);
-  const [isCalculatorOpen, setIsCalculatorOpen] = useState<boolean>(false);
 
   useEffect(() => {
     setSelectedVariant(null);
@@ -611,32 +607,6 @@ export const ProductDetail: React.FC<ProductDetailProps> = ({
                       </button>
                     )}
                   </div>
-
-                  {/* Simulasi Kalkulator Laba Eceran 1 Ons vs 1 Kg */}
-                  {isKgUnit(product.unit) && (
-                    <div className="pt-2 flex items-center justify-between bg-emerald-50/70 p-2.5 rounded-2xl border border-emerald-200/80 text-xs gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="p-1.5 bg-emerald-100 text-emerald-800 rounded-xl shrink-0">
-                          <Calculator className="w-4 h-4 text-emerald-700" />
-                        </span>
-                        <div className="truncate">
-                          <p className="font-bold text-emerald-950 text-[11px] leading-tight truncate">
-                            Kalkulator Laba Eceran (1 Ons ➔ 1 Kg)
-                          </p>
-                          <p className="text-[10px] text-emerald-800/80 truncate">
-                            Simulasi untung jual 1 Ons jika dikonversi ke 1 Kg
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setIsCalculatorOpen(true)}
-                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[11px] px-3 py-1.5 rounded-xl shadow-2xs transition-all cursor-pointer shrink-0"
-                      >
-                        Buka Kalkulator
-                      </button>
-                    </div>
-                  )}
 
                   {/* Input Nominal Budget Bebas jika kartu ecer dipilih */}
                   {isCustomBudgetAllowed && isCustomBudgetMode && (
@@ -1391,14 +1361,6 @@ export const ProductDetail: React.FC<ProductDetailProps> = ({
           </motion.button>
         </div>
       </div>
-
-      {/* Modal Kalkulator Konversi Laba Eceran (Ons ke Kg) */}
-      <KgOnsProfitCalculatorModal
-        isOpen={isCalculatorOpen}
-        onClose={() => setIsCalculatorOpen(false)}
-        initialProduct={product}
-        products={allProducts}
-      />
     </div>
   );
 };
